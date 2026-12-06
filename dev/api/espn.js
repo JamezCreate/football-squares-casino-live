@@ -1,5 +1,6 @@
 import {load,change,respond,failure,httpError,requirePost,assertOwner,audit,publicState} from './_common.js';
 import {getEvents,buildLive,validateSelection,validWeek} from './_espn.js';
+const supportedGame=g=>!Array.isArray(g.teams)||(g.teams[0]==='Cincinnati Bengals'&&g.teams[1]==='Pittsburgh Steelers');
 export default async function handler(req,res){try{
  if(process.env.ESPN_DEV_ENABLED!=='true')throw httpError(404,'ESPN integration is unavailable in this environment');
  if(req.method==='GET'){
@@ -8,12 +9,13 @@ export default async function handler(req,res){try{
    const events=await getEvents(week);return respond(res,200,{week,events:events.map(e=>({...e,competitors:e.competitors.map(c=>({team:c.team,name:c.name,score:c.score}))}))});
   }
   const {state}=await load(),game=state.games.find(g=>g.id===String(req.query.gameId||state.activeId));
-  if(!game)throw httpError(404,'Game not found');if(!game.espn?.enabled)return respond(res,200,{enabled:false,configured:false,gameId:game.id});
+  if(!game)throw httpError(404,'Game not found');if(!supportedGame(game)||!game.espn?.enabled)return respond(res,200,{enabled:false,configured:false,gameId:game.id});
   const events=await getEvents(game.espn.week);return respond(res,200,{...buildLive(events,game.espn),gameId:game.id});
  }
  requirePost(req);const body=req.body||{};const {state:old}=await load();assertOwner(req,old);
  const game=old.games.find(g=>g.id===old.activeId);if(!game)throw httpError(404,'Active game missing');
  if(body.action==='configure'){
+   if(!supportedGame(game))throw httpError(409,'ESPN demo is available only for the default Bengals/Steelers pairing. Use manual scoring for custom teams.');
    if(game.quarter>0)throw httpError(409,'Configure ESPN before recording any quarter winners');
    const events=await getEvents(body.week),config=validateSelection(events,body);
    const {state}=await change(s=>{assertOwner(req,s);const g=s.games.find(x=>x.id===s.activeId);if(g.quarter>0)throw httpError(409,'Cannot change ESPN games after winner confirmation');g.espn=config;audit(s,'espnConfigure',{gameId:g.id,week:config.week,bengalsId:config.bengalsId,steelersId:config.steelersId});});
@@ -23,6 +25,7 @@ export default async function handler(req,res){try{
    const {state}=await change(s=>{assertOwner(req,s);const g=s.games.find(x=>x.id===s.activeId);if(g.quarter>0)throw httpError(409,'Cannot disable feed after quarter winners are recorded');g.espn={enabled:false};audit(s,'espnDisable',{gameId:g.id});});return respond(res,200,{...publicState(state),isOwner:true});
  }
  if(body.action==='confirmQuarter'){
+   if(!supportedGame(game))throw httpError(409,'ESPN feed is only for Bengals/Steelers');
    if(!game.espn?.enabled||game.digitsLocked===false||game.quarter>=4)throw httpError(409,'ESPN feed and locked digits are required');
    const events=await getEvents(game.espn.week),live=buildLive(events,game.espn),snapshot=live.snapshots[game.quarter];
    if(!snapshot?.ready)throw httpError(409,'Both NFL teams must finish this quarter before its winner can be recorded');
@@ -37,6 +40,7 @@ export default async function handler(req,res){try{
    });return respond(res,200,{...publicState(state),isOwner:true});
  }
  if(body.action==='sync'){
+   if(!supportedGame(game))throw httpError(409,'ESPN feed is only for Bengals/Steelers');
    if(!game.espn?.enabled)throw httpError(409,'Choose the NFL games first');
    if(game.digitsLocked===false)throw httpError(409,'Lock weekly numbers before saving NFL scores');
    if(game.quarter>=4)throw httpError(409,'Game already final');
