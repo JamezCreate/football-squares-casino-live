@@ -8,11 +8,13 @@ export default async function handler(req,res){try{
   const {state}=await change(s=>{
     assertOwner(req,s);
     const game=s.games.find(g=>g.id===s.activeId);if(!game)throw httpError(409,'Active game missing');
+    if(body.gameId!==game.id || body.revision!==s.revision)
+      throw httpError(409,'The active game or board changed. Refresh and review before saving.');
     if(action==='name'){
       if(gameLocked(game))throw httpError(409,'This game is locked. Square assignments are read-only until a new game is prepared.');
       const i=Number(body.square)-1;if(!Number.isInteger(i)||i<0||i>=100)throw httpError(400,'Invalid square');
       const newName=requireString(body.name,55);
-      const names=gameNames(s,game),old=names[i];if(typeof body.expected==='string'&&old!==body.expected)throw httpError(409,'That square changed. Refresh and review it before saving.');
+      const names=gameNames(s,game),old=names[i];if(old!==body.expected)throw httpError(409,'That square changed. Refresh and review it before saving.');
       if(old===newName)return true;
       writableGameNames(s,game)[i]=newName;audit(s,'name',{gameId:game.id,square:i+1,old,newName});return true;
     }
@@ -97,13 +99,13 @@ export default async function handler(req,res){try{
     }
     if(action==='score'){
       if(game.quarter>=4)throw httpError(409,'Game is final');
-      if(game.digitsLocked===false)throw httpError(409,'Lock weekly numbers before entering scores');
+      if(game.digitsLocked!==true)throw httpError(409,'Lock weekly numbers before entering scores');
       if(!score(body.bengals)||!score(body.steelers))throw httpError(400,'Enter whole scores from 0–250');
       game.scores=[body.bengals,body.steelers];if(!game.kickoffAt)game.kickoffAt=new Date().toISOString();audit(s,'score',{gameId:game.id,scores:game.scores});return true;
     }
     if(action==='endQuarter'){
       if(game.quarter>=4)throw httpError(409,'Game is already final');
-      if(game.digitsLocked===false)throw httpError(409,'Lock weekly numbers before awarding a quarter');
+      if(game.digitsLocked!==true)throw httpError(409,'Lock weekly numbers before awarding a quarter');
       const c=game.cols.indexOf(game.scores[0]%10),r=game.rows.indexOf(game.scores[1]%10),square=r*10+c+1;
       game.winners.push({quarter:game.quarter+1,square,name:gameNames(s,game)[square-1]||'Unclaimed',scores:[...game.scores],at:new Date().toISOString()});game.quarter++;
       audit(s,'endQuarter',{gameId:game.id,quarter:game.quarter,square});return true;
