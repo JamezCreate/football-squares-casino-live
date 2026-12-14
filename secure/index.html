@@ -154,12 +154,12 @@ $('previewImport').onclick=()=>{if(!state?.isOwner)return;const {items,errors}=p
 $('applyImport').onclick=async()=>{if(!importEntries?.length)return;if(state.revision!==importRevision){importStatus('Board changed after preview. Refresh the preview and review again.',true);invalidateImport();return;}const replacements=importEntries.filter(x=>x.expected).length;if(!confirm('Apply '+importEntries.length+' season-long assignments'+(replacements?' including '+replacements+' replacements':'')+'? All changes will be recorded in history.'))return;const n=importEntries.length;if(await admin('batchNames',{entries:importEntries})){importStatus('✓ '+n+' assignments saved together. Check Change History for each edit.');$('bulkInput').value='';importEntries=null;importRevision=null;$('applyImport').disabled=true;$('importPreview').classList.add('hidden');}else{importStatus('Import not saved. See the error message above. Your pasted names are still here; check if this game is locked before retrying.',true);}};
 $('clearCarried').onclick=async()=>{
  const game=getGame();if(!state?.isOwner||game?.id!==state.activeId){$('carriedStatus').textContent='Select the active game first.';return;}
- const squares=$('carriedSquares').value.trim().split(/[\\s,;]+/).filter(Boolean).map(Number);
+ const squares=$('carriedSquares').value.trim().split(/[\s,;]+/).filter(Boolean).map(Number);
  if(!squares.length||squares.some(k=>!Number.isInteger(k)||k<1||k>100)||new Set(squares).size!==squares.length){$('carriedStatus').textContent='Enter unique square numbers 1–100, separated by commas.';return;}
  const names=namesFor(game),occupied=squares.filter(k=>names[k-1]);const winners=new Set((game.winners||[]).map(w=>w.square));
  if(squares.some(k=>winners.has(k))){$('carriedStatus').textContent='A selected square is a confirmed winner. Do not change this payout; contact the developer.';return;}
  if(!occupied.length){$('carriedStatus').textContent='These squares are already blank for this game.';return;}
- const summary=occupied.map(k=>'#'+k+': '+names[k-1]).join('\\n');
+ const summary=occupied.map(k=>'#'+k+': '+names[k-1]).join('\n');
  if(!confirm('CLEAR THE SELECTED NAMES ONLY IN '+game.label+'?\\n\\n'+summary+'\\n\\nEarlier games and recorded quarter winners remain unchanged.'))return;
  const expected=Object.fromEntries(squares.map(k=>[k,names[k-1]]));
  if(await admin('clearCarriedNames',{gameId:game.id,squares,expected,confirm:'CLEAR_THIS_GAME_ONLY'})){
