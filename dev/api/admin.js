@@ -1,4 +1,4 @@
-import {change,respond,failure,requirePost,httpError,assertOwner,requireString,validDigits,gameLocked,audit,publicState} from './_common.js';
+import {change,respond,failure,requirePost,httpError,assertOwner,requireString,validDigits,gameLocked,audit,publicState,gameNames,writableGameNames} from './_common.js';
 const score=n=>Number.isInteger(n)&&n>=0&&n<=250;
 const currentTeams=g=>Array.isArray(g.teams)&&g.teams.length===2?g.teams:['Cincinnati Bengals','Pittsburgh Steelers'];
 const validateTeams=(top,side)=>{const a=requireString(top,48),b=requireString(side,48);if(!a||!b)throw httpError(400,'Enter both team names before saving');if(a.toLowerCase()===b.toLowerCase())throw httpError(400,'Choose two different team names');return [a,b]};
@@ -12,9 +12,9 @@ export default async function handler(req,res){try{
       if(gameLocked(game))throw httpError(409,'This game is locked. Square assignments are read-only until a new game is prepared.');
       const i=Number(body.square)-1;if(!Number.isInteger(i)||i<0||i>=100)throw httpError(400,'Invalid square');
       const newName=requireString(body.name,55);
-      const old=s.names[i];if(typeof body.expected==='string'&&old!==body.expected)throw httpError(409,'That square changed. Refresh and review it before saving.');
+      const names=gameNames(s,game),old=names[i];if(typeof body.expected==='string'&&old!==body.expected)throw httpError(409,'That square changed. Refresh and review it before saving.');
       if(old===newName)return true;
-      s.names[i]=newName;audit(s,'name',{square:i+1,old,newName});return true;
+      writableGameNames(s,game)[i]=newName;audit(s,'name',{gameId:game.id,square:i+1,old,newName});return true;
     }
     if(action==='batchNames'){
       if(gameLocked(game))throw httpError(409,'This game is locked. Spreadsheet assignments cannot be changed.');
@@ -26,22 +26,44 @@ export default async function handler(req,res){try{
         if(!e||!Number.isInteger(e.square)||e.square<1||e.square>100||seen.has(e.square))throw httpError(400,'Each square must appear once, between 1 and 100');
         seen.add(e.square);
         if(typeof e.name!=='string'||!e.name.trim()||e.name.trim().length>55)throw httpError(400,'Every assignment needs a name of 1–55 characters');
-        if(typeof e.expected!=='string'||e.expected!==s.names[e.square-1])throw httpError(409,'The board changed since your preview. Refresh and review the import.');
+        if(typeof e.expected!=='string'||e.expected!==gameNames(s,game)[e.square-1])throw httpError(409,'The board changed since your preview. Refresh and review the import.');
       }
-      for(const e of entries){const i=e.square-1,old=s.names[i],newName=e.name.trim();if(old!==newName){s.names[i]=newName;audit(s,'name',{square:e.square,old,newName,source:'bulk'});changed++;}}
+      for(const e of entries){const i=e.square-1,old=gameNames(s,game)[i],newName=e.name.trim();if(old!==newName){writableGameNames(s,game)[i]=newName;audit(s,'name',{gameId:game.id,square:e.square,old,newName,source:'bulk'});changed++;}}
       return changed;
     }
     if(action==='undoName'){
       if(gameLocked(game))throw httpError(409,'This game is locked. Assignment history cannot be undone.');
       const id=body.eventId;
       if(typeof id!=='string'||!id||id.length>64)throw httpError(400,'Invalid history entry');
-      const event=s.audit.find(e=>e.id===id&&e.action==='name');
+      const event=s.audit.find(e=>e.id===id&&e.action==='name'&&e.details?.gameId===game.id);
       if(!event)throw httpError(404,'This change is no longer available to undo');
       const i=event.details.square-1;
-      const newer=s.audit.slice(s.audit.indexOf(event)+1).some(e=>(e.action==='name'||e.action==='undoName')&&e.details.square===i+1);
-      if(newer||s.names[i]!==event.details.newName)throw httpError(409,'This square was updated again. Review the latest assignment instead.');
-      s.names[i]=event.details.old;
-      audit(s,'undoName',{square:i+1,old:event.details.newName,newName:event.details.old,undid:event.id});return true;
+      const newer=s.audit.slice(s.audit.indexOf(event)+1).some(e=>(e.action==='name'||e.action==='undoName')&&e.details.square===i+1&&e.details.gameId===game.id);
+      if(newer||gameNames(s,game)[i]!==event.details.newName)throw httpError(409,'This square was updated again. Review the latest assignment instead.');
+      writableGameNames(s,game)[i]=event.details.old;
+      audit(s,'undoName',{gameId:game.id,square:i+1,old:event.details.newName,newName:event.details.old,undid:event.id});return true;
+    }
+    if(action==='clearCarriedNames'){
+      // Exceptional, explicit owner-authorized correction for the selected current game.
+      // No historical board, confirmed winner, number assignment, or game score is changed.
+      if(body.gameId!==game.id||body.confirm!=='CLEAR_THIS_GAME_ONLY')
+        throw httpError(400,'Confirm the current game before correcting carried-over names');
+      const squares=body.squares;
+      if(!Array.isArray(squares)||squares.length<1||squares.length>100||
+        new Set(squares).size!==squares.length||
+        squares.some(k=>!Number.isInteger(k)||k<1||k>100))
+        throw httpError(400,'Enter each square number once, between 1 and 100');
+      const protectedSquares=new Set((game.winners||[]).map(w=>w.square));
+      if(squares.some(k=>protectedSquares.has(k)))
+        throw httpError(409,'Cannot clear a confirmed winning square. Preserve the recorded result and contact the developer for a payout correction.');
+      const names=gameNames(s,game);
+      for(const k of squares){
+        if(typeof body.expected?.[k]!=='string'||body.expected[k]!==names[k-1])
+          throw httpError(409,'One or more squares changed. Refresh and review before clearing.');
+      }
+      const target=writableGameNames(s,game);let cleared=0;
+      for(const k of squares){const old=target[k-1];if(old){target[k-1]='';cleared++;audit(s,'clearCarriedName',{gameId:game.id,square:k,old,newName:''});}}
+      return cleared;
     }
     if(action==='teams'){
       if(gameLocked(game))throw httpError(409,'Team names are locked for this game. Create a new week to choose different teams.');
@@ -67,7 +89,7 @@ export default async function handler(req,res){try{
       const id='game-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);
       const previousTeams=currentTeams(game);
       const teams=validateTeams(body.topTeam??previousTeams[0],body.sideTeam??previousTeams[1]);
-      s.games.push({id,label,teams,cols:[0,1,2,3,4,5,6,7,8,9],rows:[0,1,2,3,4,5,6,7,8,9],scores:[0,0],digitsLocked:false,numbersAssigned:false,quarter:0,winners:[],createdAt:new Date().toISOString()});
+      s.games.push({id,label,teams,names:Array(100).fill(''),cols:[0,1,2,3,4,5,6,7,8,9],rows:[0,1,2,3,4,5,6,7,8,9],scores:[0,0],digitsLocked:false,numbersAssigned:false,quarter:0,winners:[],createdAt:new Date().toISOString()});
       s.activeId=id;audit(s,'newGame',{id,label,teams});return true;
     }
     if(action==='activate'){
@@ -83,7 +105,7 @@ export default async function handler(req,res){try{
       if(game.quarter>=4)throw httpError(409,'Game is already final');
       if(game.digitsLocked===false)throw httpError(409,'Lock weekly numbers before awarding a quarter');
       const c=game.cols.indexOf(game.scores[0]%10),r=game.rows.indexOf(game.scores[1]%10),square=r*10+c+1;
-      game.winners.push({quarter:game.quarter+1,square,name:s.names[square-1]||'Unclaimed',scores:[...game.scores],at:new Date().toISOString()});game.quarter++;
+      game.winners.push({quarter:game.quarter+1,square,name:gameNames(s,game)[square-1]||'Unclaimed',scores:[...game.scores],at:new Date().toISOString()});game.quarter++;
       audit(s,'endQuarter',{gameId:game.id,quarter:game.quarter,square});return true;
     }
     throw httpError(400,'Unknown admin action');
