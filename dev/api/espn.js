@@ -1,4 +1,4 @@
-import {load,change,respond,failure,httpError,requirePost,assertOwner,audit,publicState} from './_common.js';
+import {load,change,respond,failure,httpError,requirePost,assertOwner,audit,publicState,gameNames} from './_common.js';
 import {getEvents,buildLive,validateSelection,validWeek} from './_espn.js';
 const supportedGame=g=>!Array.isArray(g.teams)||(g.teams[0]==='Cincinnati Bengals'&&g.teams[1]==='Pittsburgh Steelers');
 export default async function handler(req,res){try{
@@ -33,7 +33,7 @@ export default async function handler(req,res){try{
      if(g.id!==game.id||g.quarter!==game.quarter||JSON.stringify(g.espn)!==JSON.stringify(game.espn))throw httpError(409,'The game changed since your request');
      const scores=snapshot.scores,c=g.cols.indexOf(scores[0]%10),r=g.rows.indexOf(scores[1]%10),square=r*10+c+1;
      if(c<0||r<0)throw httpError(409,'Weekly digit mapping invalid');
-     g.winners.push({quarter:g.quarter+1,square,name:s.names[square-1]||'Unclaimed',scores:[...scores],at:new Date().toISOString(),source:'ESPN'});
+     g.winners.push({quarter:g.quarter+1,square,name:gameNames(s,g)[square-1]||'Unclaimed',scores:[...scores],at:new Date().toISOString(),source:'ESPN'});
      g.quarter++;if(live.fresh)g.scores=[...live.scores];
      if(!g.kickoffAt)g.kickoffAt=new Date().toISOString();
      audit(s,'espnQuarter',{gameId:g.id,quarter:g.quarter,square,scores});
