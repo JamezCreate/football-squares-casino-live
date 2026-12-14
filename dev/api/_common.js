@@ -9,7 +9,7 @@ export function defaults() {
   return {
     schema: 1, revision: 0,
     names: Array(100).fill(''),
-    games: [{ id:'week-1', label:'Week 1', cols:[0,1,2,3,4,5,6,7,8,9], rows:[0,1,2,3,4,5,6,7,8,9], scores:[0,0], digitsLocked:false, numbersAssigned:false, quarter:0, winners:[], createdAt:new Date().toISOString() }],
+    games: [{ id:'week-1', label:'Week 1', cols:[0,1,2,3,4,5,6,7,8,9], rows:[0,1,2,3,4,5,6,7,8,9], scores:[0,0], names:Array(100).fill(''), digitsLocked:false, numbersAssigned:false, quarter:0, winners:[], createdAt:new Date().toISOString() }],
     activeId: 'week-1', owner:null, audit:[], updatedAt: new Date().toISOString()
   };
 }
@@ -55,5 +55,20 @@ export function assertOwner(req,state){if(!authenticated(req,state))throw httpEr
 export function requireString(v,max=80){if(typeof v!=='string'||v.length>max)throw httpError(400,'Invalid text');return v.trim();}
 export function gameLocked(g){return !!(g?.digitsLocked===true || (g?.quarter||0)>0 || g?.kickoffAt || g?.winners?.length);}
 export function validDigits(a){return Array.isArray(a)&&a.length===10&&a.every(v=>Number.isInteger(v)&&v>=0&&v<=9)&&new Set(a).size===10;}
-export function publicState(s){return {schema:s.schema,revision:s.revision,names:s.names,games:s.games,activeId:s.activeId,updatedAt:s.updatedAt,ownerConfigured:!!s.owner};}
+// Older pools stored one global names array. Preserve it as a read-only legacy
+// snapshot; new games use independent arrays and NEVER inherit old entries.
+export function gameNames(s,g) {
+  return Array.isArray(g?.names)&&g.names.length===100 ? g.names :
+    Array.isArray(s?.names)&&s.names.length===100 ? s.names : Array(100).fill('');
+}
+export function writableGameNames(s,g) {
+  if(!Array.isArray(g.names)||g.names.length!==100)g.names=[...gameNames(s,g)];
+  return g.names;
+}
+export function publicState(s){
+  const active=s.games.find(g=>g.id===s.activeId);
+  return {schema:s.schema,revision:s.revision,names:gameNames(s,active),
+    games:s.games.map(g=>({...g,names:gameNames(s,g)})),
+    activeId:s.activeId,updatedAt:s.updatedAt,ownerConfigured:!!s.owner};
+}
 export function audit(s,action,details){s.audit.push({id:randomBytes(12).toString('hex'),time:new Date().toISOString(),action,details});s.audit=s.audit.slice(-200);}
